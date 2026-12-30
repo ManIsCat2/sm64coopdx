@@ -55,8 +55,9 @@ jobs:
               - name: Android
                 os: ubuntu-22.04
                 deps: |
+                  sudo add-apt-repository ppa:ubuntu-toolchain-r/test
                   sudo apt update
-                  sudo apt install -y build-essential git python3 libglew-dev libz-dev libcurl4-openssl-dev g++ zip unzip wget apksigner
+                  sudo apt install -y build-essential gcc-15 g++-15 git python3 libglew-dev libz-dev libcurl4-openssl-dev g++ zip unzip wget apksigner
                 make: |
                   make -j$(nproc) TOUCH_CONTROLS=1
                   chmod +x ./platform/gradlew

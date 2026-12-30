@@ -784,7 +784,7 @@ ifeq ($(WINDOWS_BUILD),1)
   BACKEND_LDFLAGS += -lglew32 -lglu32 -lopengl32 -lshlwapi
 else ifeq ($(TARGET_ANDROID),1)
   # Termux may provide desktop GLVND libraries with versioned SONAMEs. Link
-  # Android's public EGL/GLES libraries explicitly; never bundle host GLVND.
+  # Android's public EGL/GLES libraries explicitly; never bundle host GLVND
   ANDROID_SYSTEM_LIBDIR ?= /system/lib64
   BACKEND_LDFLAGS += $(ANDROID_SYSTEM_LIBDIR)/libEGL.so \
     $(ANDROID_SYSTEM_LIBDIR)/libGLESv1_CM.so $(ANDROID_SYSTEM_LIBDIR)/libGLESv2.so

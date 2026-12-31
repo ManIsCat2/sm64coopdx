@@ -59,7 +59,7 @@ jobs:
                   sudo apt update
                   sudo apt install -y build-essential gcc-15 g++-15 git python3 libglew-dev libz-dev libcurl4-openssl-dev g++ zip unzip wget apksigner
                 make: |
-                  make -j$(nproc) TOUCH_CONTROLS=1
+                  make -j$(nproc) CC=gcc-15 CXX=g++-15 TOUCH_CONTROLS=1
                   chmod +x ./platform/gradlew
                   ./platform/gradlew assembleRelease
                   mv platform/app/build/outputs/apk/release/app-release-unsigned.apk build/us_pc/sm64coopdx.apk

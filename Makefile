@@ -149,6 +149,9 @@ ifeq ($(TARGET_ANDROID),1)
   TOUCH_CONTROLS := 1
   DISCORD_SDK := 0
   HANDHELD := 1
+  WINDOWS_BUILD := 0
+  ANDROID_ARCH ?= arm64-v8a
+  COMPILER := clang
 endif
 
 ifeq ($(WINDOWS_BUILD),1)
@@ -469,11 +472,7 @@ EXTRA_CFLAGS += --embed-dir=$(BUILD_DIR)
 ifeq ($(WINDOWS_BUILD),1)
 	EXE := $(BUILD_DIR)/sm64coopdx.exe
 else ifeq ($(TARGET_ANDROID),1)
-  # Android
-  EXE := $(BUILD_DIR)/libmain.so
-  ZIP_UNCOMPRESSED := $(BUILD_DIR)/sm64coopdx.uncompressed.zip
-  APK_ALIGNED := $(BUILD_DIR)/sm64coopdx.aligned.apk
-  APK_SIGNED := $(BUILD_DIR)/sm64coopdx.apk
+  EXE := $(BUILD_DIR)/libsm64coopdx.so
 else # Linux builds/binary namer
 	ifeq ($(TARGET_RPI),1)
 		EXE := $(BUILD_DIR)/sm64coopdx.arm
@@ -652,6 +651,24 @@ ifeq ($(OSX_BUILD),1)
   AS := i686-w64-mingw32-as
 endif
 
+ifeq ($(TARGET_ANDROID),1)
+  ANDROID_API ?= 24
+  ifeq ($(HOST_OS),Windows)
+    ANDROID_SDK ?= $(if $(ANDROID_HOME),$(ANDROID_HOME),$(ANDROID_SDK_ROOT))
+    ifeq ($(ANDROID_SDK),)
+      $(error ANDROID_HOME or ANDROID_SDK_ROOT must be set)
+    endif
+    ANDROID_NDK ?= $(shell ls -d "$(ANDROID_SDK)"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+    ifeq ($(ANDROID_NDK),)
+      $(error No Android NDK installation found in $(ANDROID_SDK)/ndk)
+    endif
+    ANDROID_TOOLCHAIN := $(ANDROID_NDK)/toolchains/llvm/prebuilt/windows-x86_64/bin
+    ifeq ($(wildcard $(ANDROID_TOOLCHAIN)/clang.exe),)
+      $(error NDK Clang not found in $(ANDROID_TOOLCHAIN))
+    endif
+  endif
+endif
+
 ifeq ($(WINDOWS_AUTO_BUILDER),1)
   CC      := cc
   CXX     := g++
@@ -665,9 +682,32 @@ else ifeq ($(COMPILER),gcc)
 	  EXTRA_CFLAGS += -Wno-unused-result -Wno-c23-extensions -mmacosx-version-min=$(MIN_MACOS_VERSION)
   endif
 else ifeq ($(COMPILER),clang)
-  CC      := clang
-  CXX     := clang++
-  CPP     := clang++
+  ifeq ($(TARGET_ANDROID),1)
+    ifeq ($(HOST_OS),Windows)
+      ifeq ($(ANDROID_ARCH),arm64-v8a)
+        ANDROID_TARGET := aarch64-linux-android
+      else ifeq ($(ANDROID_ARCH),x86_64)
+        ANDROID_TARGET := x86_64-linux-android
+      endif
+      ANDROID_APK := $(BUILD_DIR)/sm64coopdx.apk
+      ANDROID_JNI_LIB_DIR := platform/app/libs/$(ANDROID_ARCH)
+      ANDROID_LIBCXX := $(ANDROID_NDK)/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/$(ANDROID_TARGET)/libc++_shared.so
+      ANDROID_GRADLE_APK := platform/app/build/outputs/apk/release/app-release-unsigned.apk
+      ANDROID_BUILD_TOOLS := $(shell find "$(ANDROID_HOME)/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+      ANDROID_APKSIGNER := $(ANDROID_BUILD_TOOLS)/apksigner.bat
+      ANDROID_KEY := platform/android/key.pk8
+      ANDROID_CERT := platform/android/certificate.pem
+      CC  := $(ANDROID_TOOLCHAIN)/clang.exe --target=$(ANDROID_TARGET)$(ANDROID_API)
+      CXX := $(ANDROID_TOOLCHAIN)/clang++.exe --target=$(ANDROID_TARGET)$(ANDROID_API)
+    else
+      CC  := clang
+      CXX := clang++
+    endif
+  else
+    CC  := clang
+    CXX := clang++
+  endif
+  CPP := $(CXX)
   EXTRA_CFLAGS += -Wno-unused-function -Wno-unused-variable -Wno-unknown-warning-option -Wno-self-assign -Wno-unknown-pragmas -Wno-unused-result -Wno-c23-extensions
 else
   ifeq ($(USE_QEMU_IRIX),1)
@@ -746,7 +786,7 @@ else
 endif
 
 ifeq ($(TARGET_ANDROID),1)
-  INCLUDE_DIRS += include/android_execinfo $(JNI_H_INCLUDE)
+  INCLUDE_DIRS += include/android_execinfo $(JNI_H_INCLUDE) lib/curl/include
 endif
 
 # Configure backend flags
@@ -783,11 +823,12 @@ endif
 ifeq ($(WINDOWS_BUILD),1)
   BACKEND_LDFLAGS += -lglew32 -lglu32 -lopengl32 -lshlwapi
 else ifeq ($(TARGET_ANDROID),1)
-  # Termux may provide desktop GLVND libraries with versioned SONAMEs. Link
-  # Android's public EGL/GLES libraries explicitly; never bundle host GLVND
-  ANDROID_SYSTEM_LIBDIR ?= /system/lib64
-  BACKEND_LDFLAGS += $(ANDROID_SYSTEM_LIBDIR)/libEGL.so \
-    $(ANDROID_SYSTEM_LIBDIR)/libGLESv1_CM.so $(ANDROID_SYSTEM_LIBDIR)/libGLESv2.so
+  ifeq ($(HOST_OS),Windows)
+    BACKEND_LDFLAGS += -lEGL -lGLESv1_CM -lGLESv2
+  else
+    ANDROID_SYSTEM_LIBDIR ?= /system/lib64
+    BACKEND_LDFLAGS += $(ANDROID_SYSTEM_LIBDIR)/libEGL.so $(ANDROID_SYSTEM_LIBDIR)/libGLESv1_CM.so $(ANDROID_SYSTEM_LIBDIR)/libGLESv2.so
+  endif
   BACKEND_LDFLAGS += -lOpenSLES -lGLESv3 -llog -landroid -Wl,-z,defs
 else ifeq ($(TARGET_RPI),1)
   BACKEND_LDFLAGS += -lGLESv2
@@ -862,13 +903,9 @@ ifeq ($(WINDOWS_BUILD),1)
 else ifeq ($(TARGET_RPI),1)
   LDFLAGS := $(OPT_FLAGS) -lm $(BACKEND_LDFLAGS) -no-pie
 else ifeq ($(TARGET_ANDROID),1)
-  ifeq ($(shell uname -m),x86_64)
-    ANDROID_ARCH := x86_64
-  else ifeq ($(shell getconf LONG_BIT),64)
-    ANDROID_ARCH := arm64-v8a
-  else
-    ANDROID_ARCH := $(shell uname -m)
-    $(error $(ANDROID_ARCH) is not supported)
+  ANDROID_ARCH ?= $(shell case "$$(uname -m)" in aarch64|arm64) echo arm64-v8a ;; x86_64|amd64) echo x86_64 ;; *) echo unsupported ;; esac)
+  ifneq ($(filter $(ANDROID_ARCH),arm64-v8a x86_64),$(ANDROID_ARCH))
+    $(error Unsupported Android architecture: $(ANDROID_ARCH))
   endif
   CFLAGS  += -fPIC
   LDFLAGS := -L ./lib/curl/android/$(ANDROID_ARCH)/ -lm $(BACKEND_LDFLAGS) -shared
@@ -1202,8 +1239,7 @@ endef
 
 #all: $(ROM)
 ifeq ($(TARGET_ANDROID),1)
-all: $(APK_SIGNED)
-EXE_DEPEND := $(APK_SIGNED)
+all: $(ANDROID_APK)
 else
 all: $(EXE)
 endif
@@ -1603,38 +1639,32 @@ ifeq ($(TARGET_N64),1)
   $(BUILD_DIR)/$(TARGET).objdump: $(ELF)
 	$(OBJDUMP) -D $< > $@
 else
-  # Android Files
   ifeq ($(TARGET_ANDROID),1)
-    APK_FILES := $(shell find platform/android/ -type f)
+    ifeq ($(HOST_OS),Windows)
+      ANDROID_JNI_LIBS := $(ANDROID_JNI_LIB_DIR)/libsm64coopdx.so $(ANDROID_JNI_LIB_DIR)/libcurl.so $(ANDROID_JNI_LIB_DIR)/libc++_shared.so
 
-  # Relink after Android linker flags change, including existing build trees.
-  $(EXE): Makefile
+      .PHONY: android-apk-force
+      android-apk-force:
 
-  # Copying Libraries and Assets
-  $(ZIP_UNCOMPRESSED): $(EXE) $(APK_FILES) Makefile
-	@cp -r platform/android $(BUILD_DIR)/platform/ >/dev/null 2>&1 && \
-	mkdir -p $(BUILD_DIR)/platform/android/app/assets/ >/dev/null 2>&1 && \
-	cp -r mods lang palettes dynos $(BUILD_DIR)/platform/android/app/assets/ >/dev/null 2>&1 && \
-  mkdir -p $(BUILD_DIR)/platform/android/app/lib/$(ANDROID_ARCH) >/dev/null 2>&1 && \
-	cp $(PREFIX)/lib/libc++_shared.so $(BUILD_DIR)/platform/android/app/lib/$(ANDROID_ARCH)/ >/dev/null 2>&1 && \
-  cp lib/curl/android/$(ANDROID_ARCH)/libcurl.so $(BUILD_DIR)/platform/android/app/lib/$(ANDROID_ARCH)/ >/dev/null 2>&1 && \
-	cp $(EXE) $(BUILD_DIR)/platform/android/app/lib/$(ANDROID_ARCH)/ >/dev/null 2>&1 && \
-	cd $(BUILD_DIR)/platform/android/app >/dev/null 2>&1 && \
-	$(RM) ../../../../../$@ && \
-	zip -0 -r ../../../../../$@ ./* >/dev/null 2>&1 && \
-	cd - >/dev/null 2>&1 && \
-	rm -rf $(BUILD_DIR)/platform/android/app >/dev/null 2>&1
+      $(ANDROID_JNI_LIB_DIR)/libsm64coopdx.so: $(EXE)
+	@mkdir -p "$(ANDROID_JNI_LIB_DIR)"
+	@cp -f "$<" "$@"
 
-  # Aligning the zip
-  $(APK_ALIGNED): $(ZIP_UNCOMPRESSED)
-	@zipalign -f -p 4 $< $@ >/dev/null 2>&1
+      $(ANDROID_JNI_LIB_DIR)/libcurl.so: lib/curl/android/$(ANDROID_ARCH)/libcurl.so
+	@mkdir -p "$(ANDROID_JNI_LIB_DIR)"
+	@cp -f "$<" "$@"
 
-  # Signing the apk
-  $(APK_SIGNED): $(APK_ALIGNED)
-	@cp $< $@ >/dev/null 2>&1 && \
-	apksigner sign --cert platform/android/certificate.pem --key platform/android/key.pk8 $@ >/dev/null 2>&1
+      $(ANDROID_JNI_LIB_DIR)/libc++_shared.so: $(ANDROID_LIBCXX)
+	@mkdir -p "$(ANDROID_JNI_LIB_DIR)"
+	@cp -f "$<" "$@"
+
+      $(ANDROID_APK): $(ANDROID_JNI_LIBS) android-apk-force
+	@$(PRINT) "$(GREEN)Packaging APK: $(BLUE)$@$(NO_COL)\n"
+	@bash -o pipefail -c './platform/gradlew -p . :platform:app:assembleRelease -PEXCLUDE_NATIVE_LIBS --console=plain --quiet 2>&1 | grep --line-buffered -E "^(> Task |BUILD (SUCCESSFUL|FAILED)|FAILURE:|\\* What went wrong:|\\* Try:|Execution failed for task|Could not |Error |e: |w: |WARNING:|Note:|Deprecated Gradle features)" ; exit $${PIPESTATUS[0]}'
+	@"$(ANDROID_APKSIGNER)" sign --key "$(ANDROID_KEY)" --cert "$(ANDROID_CERT)" --out "$@" "$(ANDROID_GRADLE_APK)"
+	@"$(ANDROID_APKSIGNER)" verify "$@"
+    endif
   endif
-
   $(EXE): $(O_FILES) $(MIO0_FILES:.mio0=.o) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(BUILD_DIR)/$(RPC_LIBS) $(BUILD_DIR)/$(DISCORD_SDK_LIBS) $(BUILD_DIR)/$(COOPNET_LIBS) $(BUILD_DIR)/$(UPDATER_EXEC) $(BUILD_DIR)/$(LANG_DIR) $(BUILD_DIR)/$(MOD_DIR) $(BUILD_DIR)/$(PALETTES_DIR)
 	@$(PRINT) "$(GREEN)Linking executable: $(BLUE)$@ $(NO_COL)\n"
 	$(V)$(LD) $(PROF_FLAGS) -L $(BUILD_DIR) -o $@ $(O_FILES) $(ULTRA_O_FILES) $(GODDARD_O_FILES) $(LDFLAGS)

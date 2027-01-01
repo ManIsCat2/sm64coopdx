@@ -10,6 +10,7 @@ else {
 def assetNames = ["lang", "mods", "dynos", "palettes"]
 
 android {
+    ndkVersion "30.0.16248370"
     compileSdkVersion 33
     defaultConfig {
         if (buildAsApplication) {
@@ -41,9 +42,11 @@ android {
             minifyEnabled false
         }
     }
-    applicationVariants.all { variant ->
-        tasks["merge${variant.name.capitalize()}Assets"]
-            .dependsOn("externalNativeBuild${variant.name.capitalize()}")
+    if (!project.hasProperty('EXCLUDE_NATIVE_LIBS')) {
+        applicationVariants.all { variant ->
+            tasks["merge${variant.name.capitalize()}Assets"]
+                .dependsOn("externalNativeBuild${variant.name.capitalize()}")
+        }
     }
     tasks.register("copyGameAssets") {
         doLast {
@@ -68,15 +71,8 @@ android {
     lint {
         abortOnError false
     }
-    if (!project.hasProperty('EXCLUDE_NATIVE_LIBS')) {
-        sourceSets.main {
-            jniLibs.srcDir 'libs'
-        }
-        externalNativeBuild {
-            ndkBuild {
-                path 'jni/Android.mk'
-            }
-        }
+    sourceSets.main {
+        jniLibs.srcDir 'libs'
     }
 
     if (buildAsLibrary) {

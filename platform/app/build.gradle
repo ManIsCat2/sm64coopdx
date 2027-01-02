@@ -10,6 +10,7 @@ else {
 def assetNames = ["lang", "mods", "dynos", "palettes"]
 
 android {
+    ndkVersion "30.0.16248370"
     compileSdkVersion 33
     defaultConfig {
         if (buildAsApplication) {
